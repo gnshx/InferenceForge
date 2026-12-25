@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.env
+.env.*
+*.safetensors
+*.bin
+*.gguf
+*.tar.gz
+benchmarks/results/*.jsonl
+benchmarks/results/*.png
