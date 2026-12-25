@@ -79,7 +79,7 @@ def create_app(
         if auth != f"Bearer {cfg.api_key}":
             raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
-    app = FastAPI(title="InferenceForge", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="InferenceForge", version="0.2.3", lifespan=lifespan)
     app.state.engine = engine
 
     @app.get("/healthz")
