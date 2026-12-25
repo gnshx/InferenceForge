@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterator
 
@@ -60,10 +61,18 @@ class MockBackend(InferenceBackend):
             )
         return results
 
-    def generate_stream(self, request: GenerationRequest) -> Iterator[str]:
+    def generate_stream(
+        self,
+        request: GenerationRequest,
+        cancel_event: threading.Event | None = None,
+    ) -> Iterator[str]:
         c_tok = min(request.max_tokens, max(1, min(16, request.max_tokens)))
-        tokens = [f"tok{i}" for i in range(1, c_tok + 1)]
-        for i, tok in enumerate(tokens):
+        for i in range(1, c_tok + 1):
+            if cancel_event is not None and cancel_event.is_set():
+                return
             if self._per_token_delay_ms > 0:
                 time.sleep(self._per_token_delay_ms / 1000.0)
-            yield tok if i == 0 else f" {tok}"
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            tok = f"tok{i}"
+            yield tok if i == 1 else f" {tok}"

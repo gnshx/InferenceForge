@@ -13,7 +13,8 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        uses: actions/checkout@v6
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -21,6 +22,5 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Compile check
         run: python -m compileall -q inferenceforge tests
-      - name: Run unit, scheduler, and API tests
+      - name: Run unit, scheduler, concurrency, and API tests
         run: python -m pytest -v
-

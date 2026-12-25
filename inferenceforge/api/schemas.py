@@ -12,6 +12,7 @@ class CompletionRequest(BaseModel):
     priority: int = Field(default=0, ge=0, le=10, description="Higher = more urgent")
     stream: bool = False
     timeout_sec: float | None = Field(default=None, gt=0.0, le=300.0)
+    slo_ms: float | None = Field(default=None, gt=0.0, le=300000.0)
 
 
 class UsageStats(BaseModel):
@@ -23,7 +24,7 @@ class UsageStats(BaseModel):
 class CompletionChoice(BaseModel):
     index: int = 0
     text: str
-    finish_reason: Literal["stop", "length", "error"] = "stop"
+    finish_reason: Literal["stop", "length", "error", "cancelled"] = "stop"
 
 
 class CompletionResponse(BaseModel):
@@ -36,6 +37,8 @@ class CompletionResponse(BaseModel):
     queue_time_ms: float = 0.0
     execution_time_ms: float = 0.0
     e2e_time_ms: float = 0.0
+    ttft_ms: float | None = None
+    tpot_ms: float | None = None
 
 
 class ChatMessage(BaseModel):
@@ -50,14 +53,20 @@ class ChatCompletionRequest(BaseModel):
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     priority: int = Field(default=0, ge=0, le=10)
     stream: bool = False
+    timeout_sec: float | None = Field(default=None, gt=0.0, le=300.0)
+    slo_ms: float | None = Field(default=None, gt=0.0, le=300000.0)
 
 
 class SchedulerStatus(BaseModel):
+    engine_mode: str = "static"
     policy: str
     pending_requests: int
+    running_requests: int = 0
+    active_backend_requests: int = 0
     max_pending_requests: int
     max_batch_size: int
     active_kv_bytes: int
+    peak_kv_bytes: int = 0
     kv_budget_bytes: int
     total_completed: int
     total_rejected: int

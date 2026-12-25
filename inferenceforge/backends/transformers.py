@@ -1,16 +1,38 @@
 from __future__ import annotations
 
+import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Iterator
 
 from inferenceforge.backends.base import GenerationRequest, GenerationResult, InferenceBackend
 
 
-class TransformersBackend(InferenceBackend):
-    """Real PyTorch/HuggingFace backend supporting CPU/GPU and optional LoRA adapters.
+def trim_generated_ids(
+    ids_list: list[int],
+    max_tokens: int,
+    eos_id: int | None,
+    pad_id: int | None,
+) -> tuple[list[int], bool]:
+    """Trim generated token IDs up to max_tokens, first EOS, or trailing pad token.
 
-    Supports static batching via left padding, proper attention masks, EOS handling,
-    and index-aligned demultiplexing.
+    Returns (trimmed_ids, hit_eos).
+    Standard HF/vLLM/OpenAI convention counts tokens up to and including the first EOS token.
+    Never counts padding tokens emitted after EOS or by a shorter sequence in a batch.
+    """
+    sliced = ids_list[:max_tokens]
+    for pos, tok_id in enumerate(sliced):
+        if eos_id is not None and tok_id == eos_id:
+            return sliced[: pos + 1], True
+        if pad_id is not None and pad_id != eos_id and tok_id == pad_id:
+            return sliced[:pos], False
+    return sliced, False
+
+
+class TransformersBackend(InferenceBackend):
+    """Real PyTorch/HuggingFace backend supporting CPU/GPU, optional LoRA, 4-bit NF4, and streaming.
+
+    Supports static batching via left padding, proper attention masks, EOS trimming,
+    model-derived KV geometry, and cooperative token-level streaming cancellation.
     """
 
     def __init__(
@@ -58,6 +80,19 @@ class TransformersBackend(InferenceBackend):
                 model = model.merge_and_unload()
         model.eval()
         self._model = model
+        self._load_in_4bit = load_in_4bit
+
+    @property
+    def model_id(self) -> str:
+        return self._model_id
+
+    @property
+    def is_mock(self) -> bool:
+        return False
+
+    @property
+    def supports_streaming(self) -> bool:
+        return True
 
     def derive_kv_config(self) -> dict[str, int]:
         """Derive transformer KV-cache dimensions from the loaded model config."""
@@ -73,16 +108,28 @@ class TransformersBackend(InferenceBackend):
             "bytes_per_element": 2,
         }
 
-    @property
-    def model_id(self) -> str:
-        return self._model_id
+    def get_kv_config(self) -> dict[str, int] | None:
+        return self.derive_kv_config()
 
-    @property
-    def is_mock(self) -> bool:
-        return False
+    def format_chat_prompt(self, messages: list[dict[str, str]]) -> str:
+        if getattr(self._tokenizer, "chat_template", None):
+            try:
+                return str(
+                    self._tokenizer.apply_chat_template(
+                        messages,
+                        tokenize=False,
+                        add_generation_prompt=True,
+                    )
+                )
+            except Exception:
+                pass
+        return super().format_chat_prompt(messages)
 
     def count_tokens(self, text: str) -> int:
         return len(self._tokenizer(text, add_special_tokens=True)["input_ids"])
+
+    def _input_device(self):
+        return next(self._model.parameters()).device
 
     def generate_batch(self, requests: list[GenerationRequest]) -> list[GenerationResult]:
         if not requests:
@@ -98,7 +145,7 @@ class TransformersBackend(InferenceBackend):
             return_tensors="pt",
             padding=True,
             truncation=True,
-        ).to(self._model.device)
+        ).to(self._input_device())
         prompt_padded_len = encoded["input_ids"].shape[1]
 
         gen_kwargs = {
@@ -116,26 +163,14 @@ class TransformersBackend(InferenceBackend):
         batch_ms = (time.perf_counter() - t0) * 1000.0
         results: list[GenerationResult] = []
         eos_id = self._tokenizer.eos_token_id
+        pad_id = self._tokenizer.pad_token_id
 
         for idx, req in enumerate(requests):
-            gen_ids = outputs[idx][prompt_padded_len:][: req.max_tokens]
-            pad_id = self._tokenizer.pad_token_id
-            hit_eos = False
-            # Count generated tokens only up to the first EOS or trailing pad token
-            cut = int(gen_ids.numel())
-            ids_list = gen_ids.tolist()
-            for pos, tok_id in enumerate(ids_list):
-                if eos_id is not None and tok_id == eos_id:
-                    hit_eos = True
-                    cut = pos + 1
-                    break
-                if pad_id is not None and tok_id == pad_id and pos > 0:
-                    cut = pos
-                    break
-            gen_ids = gen_ids[:cut]
-            text = self._tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
+            raw_ids = outputs[idx][prompt_padded_len:].tolist()
+            trimmed, hit_eos = trim_generated_ids(raw_ids, req.max_tokens, eos_id, pad_id)
+            text = self._tokenizer.decode(trimmed, skip_special_tokens=True).strip()
             p_tok = int(encoded["attention_mask"][idx].sum().item())
-            c_tok = int(gen_ids.numel())
+            c_tok = len(trimmed)
             finish = "stop" if hit_eos else ("length" if c_tok >= req.max_tokens else "stop")
             results.append(
                 GenerationResult(
@@ -148,3 +183,62 @@ class TransformersBackend(InferenceBackend):
                 )
             )
         return results
+
+    def generate_stream(
+        self,
+        request: GenerationRequest,
+        cancel_event: threading.Event | None = None,
+    ) -> Iterator[str]:
+        from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
+
+        class _CancelCriteria(StoppingCriteria):
+            def __call__(self, input_ids, scores, **kwargs) -> bool:
+                return bool(cancel_event is not None and cancel_event.is_set())
+
+        encoded = self._tokenizer(
+            request.prompt,
+            return_tensors="pt",
+            truncation=True,
+        ).to(self._input_device())
+
+        streamer = TextIteratorStreamer(
+            self._tokenizer,
+            skip_prompt=True,
+            skip_special_tokens=True,
+        )
+        gen_kwargs = {
+            **encoded,
+            "streamer": streamer,
+            "max_new_tokens": request.max_tokens,
+            "pad_token_id": self._tokenizer.pad_token_id,
+            "eos_token_id": self._tokenizer.eos_token_id,
+            "do_sample": request.temperature > 0.0,
+            "stopping_criteria": StoppingCriteriaList([_CancelCriteria()]),
+        }
+        if request.temperature > 0.0:
+            gen_kwargs["temperature"] = request.temperature
+
+        exc_holder: list[BaseException] = []
+
+        def _run() -> None:
+            try:
+                with self._torch.no_grad():
+                    self._model.generate(**gen_kwargs)
+            except BaseException as exc:
+                exc_holder.append(exc)
+                streamer.end()
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        try:
+            for chunk in streamer:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                if chunk:
+                    yield chunk
+        finally:
+            if cancel_event is not None and not thread.is_alive():
+                pass
+            thread.join()
+        if exc_holder:
+            raise exc_holder[0]
