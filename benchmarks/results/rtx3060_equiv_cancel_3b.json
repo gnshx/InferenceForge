@@ -1,0 +1,59 @@
+{
+  "is_mock": false,
+  "model": "Qwen/Qwen2.5-3B-Instruct+/home/user/codepulse-ai-coach/adapters/qwen25-3b-codepulse-coach-v2-lora",
+  "timestamp": "2026-12-25T16:01:30Z",
+  "greedy_b3_with_logits": {
+    "max_new_tokens": 24,
+    "all_exact_match": false,
+    "sequences": [
+      {
+        "seq": 0,
+        "prompt_tokens": 4,
+        "exact_match": true,
+        "matching_prefix_tokens": 24,
+        "ref_tokens": 24,
+        "cb_tokens": 24,
+        "first_divergence_pos": null,
+        "ref_top1_minus_top2_logit_at_divergence": null,
+        "ref_text": " repeatedly dividing the search interval in half. If the value of the search key is less than the item in the middle of",
+        "cb_text": " repeatedly dividing the search interval in half. If the value of the search key is less than the item in the middle of"
+      },
+      {
+        "seq": 1,
+        "prompt_tokens": 9,
+        "exact_match": true,
+        "matching_prefix_tokens": 24,
+        "ref_tokens": 24,
+        "cb_tokens": 24,
+        "first_divergence_pos": null,
+        "ref_top1_minus_top2_logit_at_divergence": null,
+        "ref_text": " storing the results of subproblems in a table and reusing the stored results for subsequent subproblems. The state of the",
+        "cb_text": " storing the results of subproblems in a table and reusing the stored results for subsequent subproblems. The state of the"
+      },
+      {
+        "seq": 2,
+        "prompt_tokens": 37,
+        "exact_match": false,
+        "matching_prefix_tokens": 0,
+        "ref_tokens": 24,
+        "cb_tokens": 24,
+        "first_divergence_pos": 0,
+        "ref_top1_minus_top2_logit_at_divergence": 0.0,
+        "ref_text": " Dijkstra's algorithm assumes non-negative edge weights. How can we modify Dijkstra's algorithm to handle negative edge weights using",
+        "cb_text": " the shortest path to a node can pass through a negative-weight edge, so Dijkstra's algorithm fails on negative weights.\n\n"
+      }
+    ]
+  },
+  "sustained_cancellation_memory": {
+    "submitted": 12,
+    "cancelled_mid_flight": 6,
+    "total_completed": 6,
+    "total_cancelled": 6,
+    "active_kv_bytes_after": 0,
+    "cuda_baseline_mib": 5895.09,
+    "cuda_peak_mib": 6179.49,
+    "cuda_after_mib": 5904.21,
+    "cuda_delta_mib": 9.12,
+    "zero_kv_leak": true
+  }
+}
