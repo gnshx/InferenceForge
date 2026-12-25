@@ -57,7 +57,16 @@ class ContinuousBatchingSimulator:
         self.peak_active = 0
         self.admissions_between_decodes = 0
 
+        self._seen_ids: set[str] = set()
+
     def enqueue(self, req: SimRequest) -> None:
+        if req.request_id in self._seen_ids:
+            raise ValueError(f"Duplicate request_id: {req.request_id}")
+        if req.prompt_tokens <= 0 or req.output_tokens <= 0:
+            raise ValueError(f"Invalid token counts for {req.request_id}: prompt={req.prompt_tokens}, output={req.output_tokens}")
+        if self.kv.estimate_bytes(req.prompt_tokens) > self.kv.budget_bytes:
+            raise ValueError(f"Request {req.request_id} prompt_tokens={req.prompt_tokens} exceeds entire KV budget")
+        self._seen_ids.add(req.request_id)
         self.waiting.append(req)
 
     def cancel(self, request_id: str) -> bool:
@@ -100,14 +109,13 @@ class ContinuousBatchingSimulator:
         tokens_used = 0
         had_decode = any(r.phase == "DECODE" for r in self.active)
 
-        # 1. Decode phase: advance already-active decode sequences first (1 token each).
+        # 1. Decode phase: advance already-active decode sequences only when KV growth succeeds.
         still_active: list[SimRequest] = []
         for r in self.active:
             if r.phase == "DECODE":
-                if tokens_used + 1 <= self.token_budget_per_step:
+                if tokens_used + 1 <= self.token_budget_per_step and self.kv.grow(r.request_id, 1):
                     r.decoded_tokens += 1
                     r.step_events.append(step)
-                    self.kv.grow(r.request_id, 1)
                     if r.first_token_step is None:
                         r.first_token_step = step
                     tokens_used += 1
@@ -151,12 +159,21 @@ class ContinuousBatchingSimulator:
             by_arrival.setdefault(r.arrival_step, []).append(r)
         pending_arrivals = len(requests)
 
+        stalled = False
+        zero_progress_steps = 0
         while self.step_count < max_steps and (pending_arrivals > 0 or self.waiting or self.active):
             arriving = by_arrival.pop(self.step_count, [])
             for r in arriving:
                 self.enqueue(r)
                 pending_arrivals -= 1
-            self.step()
+            tokens_used = self.step()
+            if tokens_used == 0 and (self.waiting or self.active):
+                zero_progress_steps += 1
+                if zero_progress_steps >= 5:
+                    stalled = True
+                    break
+            else:
+                zero_progress_steps = 0
 
         ttfts = [r.first_token_step - r.arrival_step for r in self.completed if r.first_token_step is not None]
         e2es = [r.finish_step - r.arrival_step for r in self.completed if r.finish_step is not None]
@@ -168,6 +185,7 @@ class ContinuousBatchingSimulator:
             "policy": self.policy,
             "is_mock": True,
             "is_simulator": True,
+            "stalled": stalled,
             "steps": self.step_count,
             "completed": len(self.completed),
             "cancelled": len(self.cancelled),

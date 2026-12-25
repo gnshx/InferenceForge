@@ -84,6 +84,9 @@ class SchedulerEngine:
             self.admission.release(req.kv_bytes)
             self._kv_released.add(req.request_id)
 
+    def _cleanup_kv_marker_locked(self, req: ScheduledRequest) -> None:
+        self._kv_released.discard(req.request_id)
+
     def _finalize_locked(
         self,
         req: ScheduledRequest,
@@ -248,6 +251,7 @@ class SchedulerEngine:
                     for r in batch:
                         self._release_kv_locked(r)
                         self._inflight.pop(r.request_id, None)
+                        self._cleanup_kv_marker_locked(r)
                         if r.state in TERMINAL_STATES:
                             continue
                         res = by_id.get(r.request_id)
@@ -260,4 +264,5 @@ class SchedulerEngine:
                     for r in batch:
                         self._release_kv_locked(r)
                         self._inflight.pop(r.request_id, None)
+                        self._cleanup_kv_marker_locked(r)
                         self._finalize_locked(r, "FAILED", exc=exc)
