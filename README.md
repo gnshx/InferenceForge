@@ -41,7 +41,15 @@ Full methodology, thermal throttling analysis, and raw traces: [docs/EXPERIMENTS
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m pytest -v
-IF_ENGINE_MODE=continuous IF_SCHEDULER_POLICY=slo_aware uvicorn inferenceforge.api.app:app --port 8080
+
+# Default server uses the deterministic MOCK backend (is_mock: true) for local testing
+IF_BACKEND=mock IF_ENGINE_MODE=continuous IF_SCHEDULER_POLICY=slo_aware \
+  uvicorn inferenceforge.api.app:app --port 8080
+
+# Real GPU backend example (requires optional .[transformers] dependencies)
+IF_BACKEND=transformers IF_MODEL_ID=Qwen/Qwen2.5-3B-Instruct \
+  IF_ENGINE_MODE=continuous IF_SCHEDULER_POLICY=slo_aware \
+  uvicorn inferenceforge.api.app:app --port 8080
 ```
 
 Or with Docker:

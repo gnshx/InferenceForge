@@ -146,3 +146,45 @@ def test_continuous_engine_fastapi_sse_streaming():
         assert status["engine_mode"] == "continuous"
         assert status["total_completed"] == 1
         assert status["active_kv_bytes"] == 0
+
+
+def test_continuous_engine_rejects_prompt_exceeding_max_step_tokens():
+    async def _run():
+        settings = Settings(
+            engine_mode="continuous",
+            max_input_tokens=64,
+            max_step_tokens=3,
+            kv_budget_bytes=10**9,
+        )
+        engine = ContinuousBatchingEngine(MockStepwiseBackend(), settings)
+        engine.start()
+        try:
+            req, code, reason = await engine.submit("one two three four five", max_tokens=4)
+            assert req is None
+            assert code == 400
+            assert "max_step_tokens" in reason
+            assert engine.total_rejected == 1
+            assert engine.total_prefills == 0
+            assert engine.total_timed_out == 0
+        finally:
+            await engine.stop()
+
+    asyncio.run(_run())
+
+
+def test_settings_validation_rejects_invalid_budgets_and_modes():
+    for kwargs in [
+        {"max_batch_size": 0},
+        {"max_step_tokens": -1},
+        {"max_pending_requests": 0},
+        {"kv_budget_bytes": 0},
+        {"kv_safety_margin": 0.9},
+        {"batch_window_ms": -1.0},
+        {"request_timeout_sec": 0.0},
+        {"scheduler_policy": "invalid"},
+        {"engine_mode": "invalid"},
+        {"backend": "invalid"},
+    ]:
+        with pytest.raises(ValueError):
+            Settings(**kwargs)
+

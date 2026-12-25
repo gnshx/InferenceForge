@@ -40,6 +40,39 @@ class Settings:
     kv_bytes_per_elem: int = int(os.getenv("IF_KV_BYTES_PER_ELEM", "2"))
     api_key: str | None = os.getenv("IF_API_KEY") or None
 
+    def __post_init__(self) -> None:
+        positive_ints = {
+            "max_pending_requests": self.max_pending_requests,
+            "max_batch_size": self.max_batch_size,
+            "max_input_tokens": self.max_input_tokens,
+            "max_output_tokens": self.max_output_tokens,
+            "max_step_tokens": self.max_step_tokens,
+            "kv_budget_bytes": self.kv_budget_bytes,
+            "num_layers": self.num_layers,
+            "num_kv_heads": self.num_kv_heads,
+            "head_dim": self.head_dim,
+            "kv_bytes_per_elem": self.kv_bytes_per_elem,
+        }
+        for name, val in positive_ints.items():
+            if val <= 0:
+                raise ValueError(f"{name} must be positive, got {val}")
+        if self.batch_window_ms < 0:
+            raise ValueError(f"batch_window_ms must be >= 0, got {self.batch_window_ms}")
+        if self.request_timeout_sec <= 0:
+            raise ValueError(f"request_timeout_sec must be positive, got {self.request_timeout_sec}")
+        if self.slo_target_ms <= 0:
+            raise ValueError(f"slo_target_ms must be positive, got {self.slo_target_ms}")
+        if self.aging_rate_per_sec < 0:
+            raise ValueError(f"aging_rate_per_sec must be >= 0, got {self.aging_rate_per_sec}")
+        if self.kv_safety_margin < 1.0:
+            raise ValueError(f"kv_safety_margin must be >= 1.0, got {self.kv_safety_margin}")
+        if self.scheduler_policy not in ("fifo", "length_aware", "priority", "slo_aware"):
+            raise ValueError(f"Unknown scheduler_policy: {self.scheduler_policy}")
+        if self.engine_mode not in ("static", "continuous"):
+            raise ValueError(f"Unknown engine_mode: {self.engine_mode}")
+        if self.backend not in ("mock", "transformers"):
+            raise ValueError(f"Unknown backend: {self.backend}")
+
     def with_kv_config(
         self,
         *,

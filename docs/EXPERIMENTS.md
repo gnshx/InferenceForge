@@ -18,7 +18,7 @@ Verified heterogeneous `B=2` continuous batching (`seq 0` prompt len `7`, left-p
 | Sequence | Prompt Len | Exact Match | Matching Prefix | Notes |
 |---|---:|---:|---:|---|
 | `seq 0` | 7 | **Yes (`true`)** | `16 / 16` | Left-padded by 18 slots with exact unpadded `position_ids` |
-| `seq 1` | 25 | No (`false`) | `14 / 16` | Diverged at token 15 (`", and"` vs `" using recursion"`) — BF16 matmul tie between `B=1` and `B=2` |
+| `seq 1` | 25 | No (`false`) | `14 / 16` | Diverged at token 15 (`", and"` vs `" using recursion"`) — likely BF16 numerical difference between `B=1` and `B=2` (not yet confirmed with logits inspection) |
 
 Raw record: [rtx3060_continuous_3b_5trials.json](../benchmarks/results/rtx3060_continuous_3b_5trials.json)
 

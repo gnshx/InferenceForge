@@ -235,6 +235,10 @@ class ContinuousBatchingEngine:
                 self.total_rejected += 1
                 self.metrics.requests_rejected.inc()
                 return None, 400, f"input_tokens ({input_tokens}) exceeds limit ({self.settings.max_input_tokens})"
+            if input_tokens > self.settings.max_step_tokens:
+                self.total_rejected += 1
+                self.metrics.requests_rejected.inc()
+                return None, 400, f"input_tokens ({input_tokens}) exceeds max_step_tokens ({self.settings.max_step_tokens})"
             if max_tokens > self.settings.max_output_tokens:
                 self.total_rejected += 1
                 self.metrics.requests_rejected.inc()
