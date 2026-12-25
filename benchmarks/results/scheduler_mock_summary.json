@@ -1,0 +1,47 @@
+[
+  {
+    "policy": "fifo",
+    "is_mock": true,
+    "batch_size": 4,
+    "total_requests": 40,
+    "completed": 40,
+    "rejected": 0,
+    "wall_sec": 0.166,
+    "throughput_rps": 240.26,
+    "e2e_p50_ms": 93.09,
+    "e2e_p95_ms": 165.31,
+    "e2e_p99_ms": 165.34,
+    "interactive_p95_ms": 165.31,
+    "mean_ms": 92.13
+  },
+  {
+    "policy": "length_aware",
+    "is_mock": true,
+    "batch_size": 4,
+    "total_requests": 40,
+    "completed": 40,
+    "rejected": 0,
+    "wall_sec": 0.099,
+    "throughput_rps": 402.59,
+    "e2e_p50_ms": 60.38,
+    "e2e_p95_ms": 97.2,
+    "e2e_p99_ms": 97.32,
+    "interactive_p95_ms": 92.91,
+    "mean_ms": 58.02
+  },
+  {
+    "policy": "priority",
+    "is_mock": true,
+    "batch_size": 4,
+    "total_requests": 40,
+    "completed": 40,
+    "rejected": 0,
+    "wall_sec": 0.164,
+    "throughput_rps": 243.36,
+    "e2e_p50_ms": 72.4,
+    "e2e_p95_ms": 163.45,
+    "e2e_p99_ms": 163.46,
+    "interactive_p95_ms": 37.62,
+    "mean_ms": 71.38
+  }
+]
