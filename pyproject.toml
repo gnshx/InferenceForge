@@ -29,6 +29,9 @@ dev = [
     "hypothesis>=6.100.0",
 ]
 
+[tool.setuptools.packages.find]
+include = ["inferenceforge*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
