@@ -2,33 +2,41 @@
 
 ## Goals
 
-1. Build a clean, testable, resource-aware LLM serving gateway and custom scheduler.
-2. Run locally on CPU with zero paid APIs; optionally attach CUDA GPU / LoRA models or vLLM.
-3. Measure **real** client-observed latency (TTFT, queue time, E2E P50/P95/P99), throughput, goodput, rejections, and memory.
+1. Build a clean, testable, resource-aware LLM serving gateway, scheduler, and single-GPU continuous batching engine.
+2. Run locally on CPU with zero paid APIs; attach CUDA GPU / LoRA / 4-bit NF4 models optionally.
+3. Measure **real** client-observed latency (TTFT, TPOT, queue time, E2E P50/P95/P99), throughput, SLO goodput, rejections, KV usage, and GPU telemetry.
 
-## Request Lifecycle
+## Dual-Mode Serving Architecture
 
 ```text
-Client Request
-  -> FastAPI Validation (schemas.py)
-  -> Admission Controller (queue cap, input/output token limits, KV-cache budget)
-  -> Scheduler Queue (FIFO | Length-Aware | Priority + Aging)
-  -> Static Batch Assembler (compatible sampling settings, max_batch_size, batch_window_ms)
-  -> Model Backend Worker (Mock | Transformers CPU/GPU | optional vLLM adapter)
-  -> Demultiplexed Response / SSE Stream -> Terminal State
+Client Request (streaming or non-streaming)
+  -> FastAPI Validation & Optional Bearer Auth (app.py, schemas.py)
+  -> engine.submit(...)  [single path — no streaming bypass]
+  -> Admission Control (token caps, bounded queue 429, model-derived KV budget 503)
+  -> Independent Deadline Monitor (_deadline_loop, 50 ms tick)
+  -> Scheduler Policy (fifo | length_aware | priority+aging | slo_aware)
+       |
+       +-- static mode (SchedulerEngine):
+       |     Left-padded model.generate() batching / solo cooperative TextIteratorStreamer
+       |
+       +-- continuous mode (ContinuousBatchingEngine):
+             Single GPU worker thread driving StepwiseBackend (prefill / decode_step / release)
+             Per-sequence DynamicCache + KVOwnershipManager + mid-decode dynamic admission
+  -> Single Terminal State + Prometheus Histograms (/metrics)
 ```
 
 ## Terminal States
 
-Every admitted request reaches exactly one terminal state:
+Every admitted request reaches **exactly one** terminal state:
 - `COMPLETED`
 - `CANCELLED`
 - `TIMEOUT`
-- `REJECTED` (HTTP `429` or `503`)
 - `FAILED`
 
-## Non-Goals (v1)
+Rejected requests (`400` / `429` / `503`) are counted before entering the queue and never hold KV reservations.
 
-- No custom CUDA kernels or paged attention implementation from scratch.
-- No distributed multi-node autoscaling / Kubernetes / Kafka / Redis in v1.
-- Mock backend benchmarks are strictly separated from real neural model benchmarks.
+## Non-Goals (v0.2)
+
+- No custom CUDA kernels or PagedAttention block tables.
+- No distributed multi-node autoscaling / Kubernetes / Kafka / Redis.
+- Mock/simulator results (`is_mock: true`) are strictly separated from real neural GPU measurements (`is_mock: false`).

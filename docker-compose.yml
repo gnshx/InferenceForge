@@ -1,0 +1,16 @@
+services:
+  inferenceforge:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      IF_BACKEND: mock
+      IF_ENGINE_MODE: continuous
+      IF_SCHEDULER_POLICY: slo_aware
+      IF_MAX_BATCH_SIZE: "4"
+      IF_MAX_PENDING_REQUESTS: "64"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
