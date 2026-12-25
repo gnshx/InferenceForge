@@ -19,24 +19,25 @@ class TransformersBackend(InferenceBackend):
         adapter_path: str | None = None,
         device: str = "auto",
         load_in_4bit: bool = False,
+        trust_remote_code: bool = False,
     ):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self._model_id = model_id if not adapter_path else f"{model_id}+{adapter_path}"
         self._torch = torch
-        self._tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+        self._tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=trust_remote_code)
         self._tokenizer.padding_side = "left"
         if self._tokenizer.pad_token is None:
             self._tokenizer.pad_token = self._tokenizer.eos_token
 
-        kwargs: dict = {"trust_remote_code": True}
+        kwargs: dict = {"trust_remote_code": trust_remote_code}
         if device == "auto":
             kwargs["device_map"] = "auto" if torch.cuda.is_available() else "cpu"
-            kwargs["torch_dtype"] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+            kwargs["dtype"] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
         else:
             kwargs["device_map"] = device
-            kwargs["torch_dtype"] = torch.bfloat16 if "cuda" in device else torch.float32
+            kwargs["dtype"] = torch.bfloat16 if "cuda" in device else torch.float32
 
         if load_in_4bit and torch.cuda.is_available():
             from transformers import BitsAndBytesConfig
@@ -57,6 +58,20 @@ class TransformersBackend(InferenceBackend):
                 model = model.merge_and_unload()
         model.eval()
         self._model = model
+
+    def derive_kv_config(self) -> dict[str, int]:
+        """Derive transformer KV-cache dimensions from the loaded model config."""
+        cfg = self._model.config
+        num_layers = int(getattr(cfg, "num_hidden_layers", 24))
+        num_heads = int(getattr(cfg, "num_attention_heads", 16))
+        num_kv_heads = int(getattr(cfg, "num_key_value_heads", num_heads))
+        head_dim = int(getattr(cfg, "head_dim", getattr(cfg, "hidden_size", 2048) // max(1, num_heads)))
+        return {
+            "num_layers": num_layers,
+            "num_kv_heads": num_kv_heads,
+            "head_dim": head_dim,
+            "bytes_per_element": 2,
+        }
 
     @property
     def model_id(self) -> str:
@@ -103,10 +118,21 @@ class TransformersBackend(InferenceBackend):
         eos_id = self._tokenizer.eos_token_id
 
         for idx, req in enumerate(requests):
-            gen_ids = outputs[idx][prompt_padded_len:]
-            # Respect per-request max_tokens if smaller than batch max_new_tokens
-            gen_ids = gen_ids[: req.max_tokens]
-            hit_eos = bool(eos_id is not None and (gen_ids == eos_id).any().item())
+            gen_ids = outputs[idx][prompt_padded_len:][: req.max_tokens]
+            pad_id = self._tokenizer.pad_token_id
+            hit_eos = False
+            # Count generated tokens only up to the first EOS or trailing pad token
+            cut = int(gen_ids.numel())
+            ids_list = gen_ids.tolist()
+            for pos, tok_id in enumerate(ids_list):
+                if eos_id is not None and tok_id == eos_id:
+                    hit_eos = True
+                    cut = pos + 1
+                    break
+                if pad_id is not None and tok_id == pad_id and pos > 0:
+                    cut = pos
+                    break
+            gen_ids = gen_ids[:cut]
             text = self._tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
             p_tok = int(encoded["attention_mask"][idx].sum().item())
             c_tok = int(gen_ids.numel())

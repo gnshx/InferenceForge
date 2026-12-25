@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 
@@ -34,6 +35,11 @@ class InferenceBackend(ABC):
     def is_mock(self) -> bool:
         """True if this backend produces deterministic synthetic outputs for testing."""
 
+    @property
+    def supports_streaming(self) -> bool:
+        """True if this backend implements token-level streaming."""
+        return False
+
     @abstractmethod
     def count_tokens(self, text: str) -> int:
         """Count tokens using the backend tokenizer."""
@@ -41,3 +47,10 @@ class InferenceBackend(ABC):
     @abstractmethod
     def generate_batch(self, requests: list[GenerationRequest]) -> list[GenerationResult]:
         """Run a static batch of requests and return results aligned by index."""
+
+    def generate_stream(self, request: GenerationRequest) -> Iterator[str]:
+        """Yield incremental text chunks for a single request.
+
+        Backends that do not support token-level streaming raise NotImplementedError.
+        """
+        raise NotImplementedError(f"{self.__class__.__name__} does not support streaming")

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+
 from inferenceforge.backends.base import GenerationRequest, GenerationResult, InferenceBackend
 
 
@@ -20,6 +22,10 @@ class MockBackend(InferenceBackend):
 
     @property
     def is_mock(self) -> bool:
+        return True
+
+    @property
+    def supports_streaming(self) -> bool:
         return True
 
     def count_tokens(self, text: str) -> int:
@@ -53,3 +59,11 @@ class MockBackend(InferenceBackend):
                 )
             )
         return results
+
+    def generate_stream(self, request: GenerationRequest) -> Iterator[str]:
+        c_tok = min(request.max_tokens, max(1, min(16, request.max_tokens)))
+        tokens = [f"tok{i}" for i in range(1, c_tok + 1)]
+        for i, tok in enumerate(tokens):
+            if self._per_token_delay_ms > 0:
+                time.sleep(self._per_token_delay_ms / 1000.0)
+            yield tok if i == 0 else f" {tok}"

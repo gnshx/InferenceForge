@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from inferenceforge.api.schemas import (
     ChatCompletionRequest,
@@ -14,7 +16,7 @@ from inferenceforge.api.schemas import (
     SchedulerStatus,
     UsageStats,
 )
-from inferenceforge.backends.base import InferenceBackend
+from inferenceforge.backends.base import GenerationRequest, InferenceBackend
 from inferenceforge.backends.mock import MockBackend
 from inferenceforge.config.settings import Settings
 from inferenceforge.scheduler.engine import SchedulerEngine
@@ -84,9 +86,46 @@ def create_app(settings: Settings | None = None, backend: InferenceBackend | Non
             raise HTTPException(status_code=404, detail="Request not found or already completed")
         return {"request_id": request_id, "cancelled": True}
 
-    @app.post("/v1/completions", response_model=CompletionResponse)
-    async def completions(req: CompletionRequest):
+    @app.post("/v1/completions")
+    async def completions(req: CompletionRequest, http_request: Request):
         t_submit = time.monotonic()
+        if req.stream:
+            if not be.supports_streaming:
+                raise HTTPException(status_code=501, detail="Configured backend does not support streaming")
+
+            async def event_stream():
+                req_id = f"stream-{int(t_submit * 1000)}"
+                gen_req = GenerationRequest(
+                    request_id=req_id,
+                    prompt=req.prompt,
+                    max_tokens=req.max_tokens,
+                    temperature=req.temperature,
+                    input_tokens=be.count_tokens(req.prompt),
+                )
+                first_token_ms: float | None = None
+                try:
+                    for chunk in be.generate_stream(gen_req):
+                        if await http_request.is_disconnected():
+                            break
+                        if first_token_ms is None:
+                            first_token_ms = round((time.monotonic() - t_submit) * 1000.0, 2)
+                        payload = {
+                            "id": req_id,
+                            "object": "text_completion",
+                            "model": be.model_id,
+                            "is_mock": be.is_mock,
+                            "ttft_ms": first_token_ms,
+                            "choices": [{"text": chunk, "index": 0, "finish_reason": None}],
+                        }
+                        yield f"data: {json.dumps(payload)}\n\n"
+                        await asyncio.sleep(0)
+                    yield "data: [DONE]\n\n"
+                except Exception as exc:
+                    err_payload = {"error": {"message": str(exc)}}
+                    yield f"data: {json.dumps(err_payload)}\n\n"
+
+            return StreamingResponse(event_stream(), media_type="text/event-stream")
+
         sched_req, code, reason = await engine.submit(
             prompt=req.prompt,
             max_tokens=req.max_tokens,
@@ -100,6 +139,8 @@ def create_app(settings: Settings | None = None, backend: InferenceBackend | Non
             res = await sched_req.future
         except TimeoutError as exc:
             raise HTTPException(status_code=504, detail=str(exc)) from exc
+        except asyncio.CancelledError as exc:
+            raise HTTPException(status_code=499, detail="Request cancelled") from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -121,8 +162,45 @@ def create_app(settings: Settings | None = None, backend: InferenceBackend | Non
         )
 
     @app.post("/v1/chat/completions")
-    async def chat_completions(req: ChatCompletionRequest):
+    async def chat_completions(req: ChatCompletionRequest, http_request: Request):
         prompt = "\n".join(f"{m.role}: {m.content}" for m in req.messages) + "\nassistant:"
+        if req.stream:
+            if not be.supports_streaming:
+                raise HTTPException(status_code=501, detail="Configured backend does not support streaming")
+
+            async def chat_event_stream():
+                t_submit = time.monotonic()
+                req_id = f"chatstream-{int(t_submit * 1000)}"
+                gen_req = GenerationRequest(
+                    request_id=req_id,
+                    prompt=prompt,
+                    max_tokens=req.max_tokens,
+                    temperature=req.temperature,
+                    input_tokens=be.count_tokens(prompt),
+                )
+                first_token_ms: float | None = None
+                try:
+                    for chunk in be.generate_stream(gen_req):
+                        if await http_request.is_disconnected():
+                            break
+                        if first_token_ms is None:
+                            first_token_ms = round((time.monotonic() - t_submit) * 1000.0, 2)
+                        payload = {
+                            "id": req_id,
+                            "object": "chat.completion.chunk",
+                            "model": be.model_id,
+                            "is_mock": be.is_mock,
+                            "ttft_ms": first_token_ms,
+                            "choices": [{"index": 0, "delta": {"content": chunk}, "finish_reason": None}],
+                        }
+                        yield f"data: {json.dumps(payload)}\n\n"
+                        await asyncio.sleep(0)
+                    yield "data: [DONE]\n\n"
+                except Exception as exc:
+                    yield f"data: {json.dumps({'error': {'message': str(exc)}})}\n\n"
+
+            return StreamingResponse(chat_event_stream(), media_type="text/event-stream")
+
         comp = await completions(
             CompletionRequest(
                 model=req.model,
@@ -130,7 +208,8 @@ def create_app(settings: Settings | None = None, backend: InferenceBackend | Non
                 max_tokens=req.max_tokens,
                 temperature=req.temperature,
                 priority=req.priority,
-            )
+            ),
+            http_request,
         )
         return {
             "id": comp.id,
