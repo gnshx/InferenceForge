@@ -30,10 +30,14 @@ Full methodology, thermal throttling analysis, and raw traces: [docs/EXPERIMENTS
 - `static:fifo`: `5.32 s` (`46.59 tok/s`) vs. `continuous:fifo`: **`4.16 s` (`59.68 tok/s`, +28.1%)**
 - `static:slo_aware`: `5.36 s` (`46.29 tok/s`) vs. `continuous:slo_aware`: **`4.22 s` (`58.70 tok/s`, +26.8%)**
 
+**Cooled Tesla T4 — Matched `InferenceForge` vs. `vLLM` (FP16, `32` mixed reqs × `3` trials + `100` reqs sustained):**
+- `InferenceForge` (`slo_aware`, `B=4`, `DynamicCache`): **`62.72 ± 0.39 tok/s` (+22.1% vs `fifo` `51.36`)**, interactive TTFT P95 **`4.43 s` (-70.8% vs `fifo` `15.15 s`)**, `100`-req sustained **`55.28 tok/s`** at flat `6,151 MiB` VRAM.
+- `vLLM` (PagedAttention, `max_num_seqs=32`, `enforce_eager=True`): **`247.95 ± 2.71 tok/s` (4.0× IF)** on 32 reqs and **`346.48 tok/s` (6.3× IF)** on 100 reqs (`12,931 MiB` VRAM).
+
 ## Known Limitations
 - Per-step `DynamicCache` merge/split for `B > 1` copies tensors rather than using custom PagedAttention CUDA kernels; single-GPU only.
 - RTX 3060 test host has `fan.speed = 0%`, causing throttling past `93°C` (documented via `nvidia-smi` telemetry in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)).
-- `vllm` was not installed on the test host, so no matched vLLM baseline is reported.
+- `vLLM` ran at `max_num_seqs=32` vs InferenceForge's `B=4` (`enforce_eager=True`, offline `LLM.generate`); full per-engine breakdown in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
 ## Quick Start
 

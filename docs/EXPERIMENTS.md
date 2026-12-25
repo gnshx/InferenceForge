@@ -92,6 +92,30 @@ This confirms why single-shot sequential GPU runs on passively throttled hardwar
 
 ---
 
+## 5b. Cooled Tesla T4 — Matched `InferenceForge` vs. `vLLM` Baseline (32-Req × 3 Trials + 100-Req Sustained)
+Raw record: [kaggle_vllm_vs_inferenceforge.json](../benchmarks/results/kaggle_vllm_v2/kaggle_vllm_vs_inferenceforge.json) (script: [vllm_vs_inferenceforge_t4.py](../benchmarks/kaggle_vllm_baseline/vllm_vs_inferenceforge_t4.py)).
+
+Both engines ran on the **exact same Kaggle Tesla T4** (`Qwen/Qwen2.5-3B-Instruct`, `dtype=float16`, greedy `temperature=0.0`, identical mixed prompts producing `992` tokens for 32 reqs and `3,100` tokens for 100 reqs). `vLLM` executed first in an isolated subprocess (`gpu_memory_utilization=0.90`, `max_num_seqs=32`, `enforce_eager=True`).
+
+### 32 Mixed Requests (3 Randomized Trials, `992` output tokens/trial)
+| Engine / Policy | Max Active | Wall (s) | Throughput (tok/s) | Req/s | Interactive TTFT P95 (ms) | VRAM (MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| `InferenceForge` (`fifo`, `DynamicCache`) | 4 | 19.32 ± 0.22 | 51.36 ± 0.59 | 1.66 | 15,146 | 6,151 |
+| **`InferenceForge` (`slo_aware`, `DynamicCache`)** | 4 | **15.82 ± 0.10** | **62.72 ± 0.39** (+22.1%) | **2.02** | **4,427 (-70.8%)** | 6,151 |
+| **`vLLM` (PagedAttention, `enforce_eager=True`)** | 32 | **4.00 ± 0.04** | **247.95 ± 2.71** (4.0× IF) | **8.00** | *N/A (offline `LLM.generate`)* | 12,929 |
+
+### 100 Sustained Mixed Requests (`3,100` output tokens, cooled T4)
+| Engine / Policy | Max Active | Wall (s) | Throughput (tok/s) | Req/s | Temp (°C) | VRAM (MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| `InferenceForge` (`slo_aware`, `DynamicCache`) | 4 | 56.08 | 55.28 | 1.78 | 77–78 | 6,151 (flat) |
+| **`vLLM` (PagedAttention, `enforce_eager=True`)** | 32 | **8.95** | **346.48** (**6.3× IF**) | **11.18** | 57–60 | 12,931 |
+
+**Honest engineering interpretation:**
+- On **cooled hardware** with sub-1% trial variance, `slo_aware` reproducibly cuts interactive TTFT P95 by **70.8% (`3.4×` faster)** and lifts throughput **+22.1%** over `fifo` at matched `B=4`.
+- **`vLLM` is `4.0×` faster on 32 reqs and `6.3×` faster on 100 reqs** because it batches up to `32` concurrent sequences with fused PagedAttention CUDA kernels and a pre-allocated `12.9 GiB` KV pool, eliminating our per-step `DynamicCache` pad/cat/slice tensor copies. Note also that `max_num_seqs` differed (`4` vs `32`), so this compares InferenceForge's default config against `vLLM`'s high-throughput config.
+
+---
+
 ## 6. Mock / Simulator Results (`is_mock: true`, NOT real GPU performance)
 - [scheduler_mock_summary.json](../benchmarks/results/scheduler_mock_summary.json) (`40` mixed reqs, `batch_size=4`, `seed=42`): `fifo` `240.26 rps` (interactive P95 `165.31 ms`), `length_aware` `402.59 rps` (+67.6%), `priority` interactive P95 `37.62 ms` (-77.2%).
 
