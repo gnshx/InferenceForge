@@ -12,3 +12,6 @@ venv/
 *.tar.gz
 benchmarks/results/*.jsonl
 benchmarks/results/*.png
+/artifacts/
+/benchmarks/results/**/*.log
+/benchmarks/results/kaggle_vllm/kaggle_vllm_vs_inferenceforge.json

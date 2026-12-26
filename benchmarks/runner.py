@@ -3,11 +3,12 @@
 
 Note: When run with MockBackend, results measure scheduler/queue/batching behavior
 ONLY and are explicitly labeled `is_mock=True`. Real neural inference benchmarks
-use `--backend transformers`.
+live in separate GPU scripts.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import random
@@ -45,7 +46,12 @@ def percentile(values: list[float], p: float) -> float:
     return round(s[k], 2)
 
 
-async def run_policy(policy: str, workload: list[dict], batch_size: int = 4) -> dict:
+async def run_policy(policy: str, workload: list[dict], batch_size: int = 4, *,
+                     rate: float | None = None, concurrency: int | None = None) -> dict:
+    if rate is not None and concurrency is not None:
+        raise ValueError("Choose either open-loop rate or closed-loop concurrency")
+    if (rate is not None and not 0 < rate < float("inf")) or (concurrency is not None and concurrency < 1):
+        raise ValueError("Rate and concurrency must be positive and finite")
     settings = Settings(
         scheduler_policy=policy,
         max_batch_size=batch_size,
@@ -79,12 +85,36 @@ async def run_policy(policy: str, workload: list[dict], batch_size: int = 4) -> 
         if item["priority"] >= 10:
             interactive_lats_ms.append(dt_ms)
 
-    await asyncio.gather(*(send(it) for it in workload))
-    wall_s = time.perf_counter() - t_start
-    await engine.stop()
+    try:
+        tasks = []
+        if workload:
+            if concurrency:
+                pending = iter(workload)
+
+                async def worker():
+                    for item in pending:
+                        await send(item)
+
+                for _ in range(min(concurrency, len(workload))):
+                    tasks.append(asyncio.create_task(worker()))
+            else:
+                for index, item in enumerate(workload):
+                    if rate:
+                        await asyncio.sleep(max(0, t_start + index / rate - time.perf_counter()))
+                    tasks.append(asyncio.create_task(send(item)))
+            await asyncio.gather(*tasks)
+        wall_s = time.perf_counter() - t_start
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await engine.stop()
 
     return {
         "policy": policy,
+        "load": "closed" if concurrency else "open" if rate else "burst",
+        "rate_rps": rate,
+        "concurrency": concurrency,
         "is_mock": True,
         "batch_size": batch_size,
         "total_requests": len(workload),
@@ -101,14 +131,20 @@ async def run_policy(policy: str, workload: list[dict], batch_size: int = 4) -> 
 
 
 async def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    load = parser.add_mutually_exclusive_group()
+    load.add_argument("--rate", type=float, help="Open-loop requests per second")
+    load.add_argument("--concurrency", type=int, help="Closed-loop client count")
+    parser.add_argument("--batch-size", type=int, default=4)
+    args = parser.parse_args()
     workload = build_workload(n=40, seed=42)
     results = []
-    for policy in ["fifo", "length_aware", "priority"]:
-        res = await run_policy(policy, workload, batch_size=4)
+    for policy in ["fifo", "length_aware", "priority", "slo_aware"]:
+        res = await run_policy(policy, workload, args.batch_size, rate=args.rate, concurrency=args.concurrency)
         results.append(res)
         print(json.dumps(res))
 
-    out_dir = Path("benchmarks/results")
+    out_dir = Path("artifacts")
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "scheduler_mock_summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 

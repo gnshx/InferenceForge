@@ -24,3 +24,5 @@ jobs:
         run: python -m compileall -q inferenceforge tests
       - name: Run unit, scheduler, concurrency, and API tests
         run: python -m pytest -v
+      - name: Exercise HTTP and SSE with the mock backend
+        run: bash scripts/demo.sh
